@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Proxmox Paste",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Copy and paste for Proxmox VM consoles: types text into noVNC, reads text back out via OCR or the VNC clipboard.",
   "permissions": ["activeTab", "scripting", "clipboardRead", "clipboardWrite", "storage"],
   "optional_host_permissions": ["*://*/*"],

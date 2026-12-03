@@ -31,6 +31,8 @@
   /* ---------- Toolbar buttons in the Proxmox web UI ---------- */
 
   async function onPaste() {
+    // Drop focus from the toolbar button, otherwise every Enter re-clicks it.
+    if (document.activeElement) document.activeElement.blur();
     const res = await browser.runtime.sendMessage({ type: "toolbar-paste" });
     if (!res.ok) {
       toast(
@@ -47,6 +49,7 @@
   }
 
   async function onCopy() {
+    if (document.activeElement) document.activeElement.blur();
     const res = await browser.runtime.sendMessage({ type: "toolbar-copy" });
     if (!res.ok) toast("Open the VM's Console tab first (noVNC), then click Copy.", true);
   }

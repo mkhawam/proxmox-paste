@@ -73,9 +73,39 @@ function pveTypeText(text, delayMs) {
     );
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  // While typing, swallow the user's real key events so they can't reach the VM
+  // (e.g. Alt/Shift still held from the shortcut, or an Enter pressed too early).
+  // Esc aborts the paste.
+  const blockRealKeys = (e) => {
+    if (!e.isTrusted) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    if (e.type === "keydown" && e.key === "Escape") state.abort = true;
+  };
+  for (const t of ["keydown", "keyup", "keypress"]) window.addEventListener(t, blockRealKeys, true);
+
+  // Release any modifiers noVNC thinks are held (e.g. Alt+Shift from Alt+Shift+V).
+  // noVNC ignores keyups for keys it doesn't consider pressed.
+  const modifiers = [
+    ["Alt", "AltLeft", 1], ["Alt", "AltRight", 2],
+    ["Shift", "ShiftLeft", 1], ["Shift", "ShiftRight", 2],
+    ["Control", "ControlLeft", 1], ["Control", "ControlRight", 2],
+    ["Meta", "MetaLeft", 1], ["Meta", "MetaRight", 2],
+  ];
+  for (const [key, code, loc] of modifiers) send("keyup", key, code, false, loc);
+
+  // Put keyboard focus back on the console (e.g. away from a toolbar button).
+  try {
+    window.focus();
+    canvas.focus();
+  } catch (_) {
+    /* ignore */
+  }
+
   (async () => {
     let shift = false;
     try {
+      await sleep(150);
       for (const k of keys) {
         if (state.abort) break;
         if (k.shift !== shift) {
@@ -90,6 +120,7 @@ function pveTypeText(text, delayMs) {
       }
     } finally {
       if (shift) send("keyup", "Shift", "ShiftLeft", false, 1);
+      for (const t of ["keydown", "keyup", "keypress"]) window.removeEventListener(t, blockRealKeys, true);
       state.busy = false;
     }
   })();

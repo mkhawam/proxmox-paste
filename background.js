@@ -73,8 +73,31 @@ async function flashBadge(text, color) {
   setTimeout(() => browser.action.setBadgeText({ text: "" }), 2500);
 }
 
+/** Shows a short message at the bottom-right of the active tab. */
+async function notifyTab(msg, isError) {
+  try {
+    await browser.scripting.executeScript({
+      target: { tabId: await getActiveTabId() },
+      func: (msg, isError) => {
+        const el = document.createElement("div");
+        el.textContent = "Proxmox Paste: " + msg;
+        el.style.cssText =
+          "position:fixed;bottom:16px;right:16px;z-index:2147483647;padding:8px 12px;border-radius:6px;" +
+          "font:13px system-ui,sans-serif;color:#fff;box-shadow:0 2px 8px #0006;max-width:380px;" +
+          `pointer-events:none;background:${isError ? "#b91c1c" : "#15803d"}`;
+        document.documentElement.appendChild(el);
+        setTimeout(() => el.remove(), 4000);
+      },
+      args: [msg, isError],
+    });
+  } catch (_) {
+    /* page doesn't allow injection; badge still shows */
+  }
+}
+
 async function pasteClipboard(tabId = null) {
   const text = await readClipboard();
+  if (!text) throw new Error("Couldn't read the clipboard (or it's empty). Try the popup instead.");
   return typeIntoActiveTab(text, await getDelay(), tabId);
 }
 
@@ -91,6 +114,7 @@ browser.commands.onCommand.addListener(async (command) => {
   } catch (e) {
     console.warn("Proxmox Paste:", e);
     await flashBadge("!", "#dc2626");
+    await notifyTab(e.message, true);
   }
 });
 
