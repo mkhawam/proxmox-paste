@@ -1,0 +1,46 @@
+{
+  "manifest_version": 3,
+  "name": "Proxmox Paste",
+  "version": "1.1.0",
+  "description": "Copy and paste for Proxmox VM consoles: types text into noVNC, reads text back out via OCR or the VNC clipboard.",
+  "permissions": ["activeTab", "scripting", "clipboardRead", "clipboardWrite", "storage"],
+  "optional_host_permissions": ["*://*/*"],
+  "background": {
+    "scripts": [
+      "vendor/tesseract/tesseract.min.js",
+      "typer.js",
+      "background.js"
+    ]
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+  "action": {
+    "default_title": "Proxmox Paste",
+    "default_popup": "popup.html",
+    "default_icon": "icons/icon.svg"
+  },
+  "icons": {
+    "48": "icons/icon.svg",
+    "96": "icons/icon.svg"
+  },
+  "commands": {
+    "paste-clipboard": {
+      "suggested_key": { "default": "Alt+Shift+V" },
+      "description": "Type the clipboard into the Proxmox console"
+    },
+    "copy-region": {
+      "suggested_key": { "default": "Alt+Shift+C" },
+      "description": "Select text on the Proxmox console and copy it (OCR)"
+    },
+    "_execute_action": {
+      "suggested_key": { "default": "Alt+Shift+P" }
+    }
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "proxmox-paste@local",
+      "strict_min_version": "128.0"
+    }
+  }
+}

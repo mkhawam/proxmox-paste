@@ -1,0 +1,46 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <h1>Proxmox Paste</h1>
+
+  <h2>Paste into VM</h2>
+  <textarea id="text" placeholder="Text to type into the console…" spellcheck="false"></textarea>
+  <div class="row">
+    <label>Delay per key <input id="delay" type="number" min="0" max="500" step="1"> ms</label>
+  </div>
+  <div class="row">
+    <button id="type" class="primary">Type into console</button>
+    <button id="stop">Stop</button>
+  </div>
+
+  <h2>Copy from VM</h2>
+  <div class="row">
+    <button id="ocr">Select text on screen (OCR)</button>
+  </div>
+
+  <h2>Proxmox UI integration</h2>
+  <div id="host-off" hidden>
+    <p class="hint">Adds Paste/Copy buttons next to Console, and copies the VM clipboard to yours automatically when the VM has Display → Clipboard set to VNC.</p>
+    <div class="row"><button id="enable">Enable on <span class="hostname"></span></button></div>
+  </div>
+  <div id="host-on" hidden>
+    <p class="hint">Enabled on <b class="hostname"></b>. Reload the Proxmox page if the buttons don't show up.</p>
+    <label class="row"><input id="autocopy" type="checkbox"> Auto-copy VM clipboard (VNC clipboard)</label>
+    <div class="row"><button id="disable">Disable on this host</button></div>
+  </div>
+  <p id="host-na" class="hint" hidden>Open a Proxmox tab to enable the toolbar buttons.</p>
+
+  <p id="status"></p>
+  <p class="hint">
+    <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> paste clipboard ·
+    <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> copy via OCR.
+    Typing assumes a US keyboard layout in the VM.
+  </p>
+  <script src="typer.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
