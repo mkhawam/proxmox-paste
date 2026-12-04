@@ -31,7 +31,15 @@ function pveTypeText(text, delayMs, waitForCommands) {
     return { ok: true, mode: "xterm", typed: text.length, skipped: 0 };
   }
 
-  if (globalThis.__pvePaste && globalThis.__pvePaste.busy) return { ok: false, busy: true };
+  const running = globalThis.__pvePaste;
+  if (running && running.busy) {
+    // Triggering paste again while waiting for a command = "continue now".
+    if (running.waiting) {
+      running.skipWait = true;
+      return { ok: true, continued: true };
+    }
+    return { ok: false, busy: true };
+  }
 
   // US keyboard layout: char -> [code, shift]
   const table = {
@@ -139,40 +147,58 @@ function pveTypeText(text, delayMs, waitForCommands) {
    * "prompt" mode: screen idle and the last text line ends like a shell prompt.
    * "idle" mode (no prompt recognised): screen idle for 1.5 s.
    */
-  async function waitForCommand(mode, lineNo, total) {
+  async function waitForCommand(mode, learned, lineNo, total) {
     const t0 = Date.now();
     let prev = null;
     let lastChange = Date.now();
     let lastKey = null;
-    await sleep(300);
-    for (;;) {
-      if (state.abort) return false;
-      const img = L.grab(canvas);
-      const hashes = L.tileHashes(img);
-      // A blinking cursor touches at most a couple of tiles; ignore that.
-      if (L.changedTiles(hashes, prev) > 2) lastChange = Date.now();
-      prev = hashes;
-      const idle = Date.now() - lastChange;
-      const secs = Math.round((Date.now() - t0) / 1000);
-      L.toast(`Waiting for line ${lineNo}/${total} to finish… ${secs}s\nEsc to stop`, "info");
+    let lastOcr = 0;
+    let lastRead = "";
+    state.waiting = true;
+    state.skipWait = false;
+    try {
+      await sleep(300);
+      for (;;) {
+        if (state.abort) return false;
+        if (state.skipWait) return true;
+        const img = L.grab(canvas);
+        const hashes = L.tileHashes(img);
+        // A blinking cursor only changes a small cluster of tiles; ignore that.
+        if (L.significantChange(hashes, prev, img.width)) lastChange = Date.now();
+        prev = hashes;
+        const now = Date.now();
+        const idle = now - lastChange;
+        const secs = Math.round((now - t0) / 1000);
+        L.toast(
+          `Waiting for line ${lineNo}/${total} to finish… ${secs}s` +
+            (lastRead ? `\nLast line: “${lastRead.slice(-60)}”` : "") +
+            "\nEsc stops · Alt+Shift+V continues now",
+          "info"
+        );
 
-      if (mode === "idle") {
-        if (idle >= 1500) return true;
-      } else if (idle >= 400) {
+        if (mode === "idle" && idle >= 1500) return true;
+
+        // Read the last line once the screen settles, and in any case every 2 s
+        // (so a constantly changing screen can't stall detection).
         const r = L.lastTextLine(img);
         const key = r ? L.regionKey(img, r) : 0;
-        if (key !== lastKey) {
+        if (key !== lastKey && (idle >= 400 || now - lastOcr >= 2000)) {
           lastKey = key;
+          lastOcr = now;
           try {
-            const { text: lastLine } = await L.readLastLine(canvas, img);
-            if (L.PROMPT_END.test(lastLine)) return true;
+            const { text } = await L.readLastLine(canvas, img);
+            lastRead = text;
+            console.debug("Proxmox Paste: last line =", JSON.stringify(text));
+            if (L.isPrompt(text, learned)) return true;
           } catch (e) {
             console.warn("Proxmox Paste: OCR failed, falling back to idle detection", e);
             mode = "idle";
           }
         }
+        await sleep(250);
       }
-      await sleep(250);
+    } finally {
+      state.waiting = false;
     }
   }
 
@@ -182,10 +208,13 @@ function pveTypeText(text, delayMs, waitForCommands) {
       await sleep(150);
 
       let mode = null;
+      let learned = "";
       if (smart) {
         L.toast("Reading the console prompt…", "info");
         try {
           const { text: prompt } = await L.readLastLine(canvas);
+          console.debug("Proxmox Paste: prompt =", JSON.stringify(prompt));
+          learned = prompt;
           mode = L.PROMPT_END.test(prompt) ? "prompt" : "idle";
         } catch (e) {
           console.warn("Proxmox Paste: OCR failed, falling back to idle detection", e);
@@ -214,7 +243,7 @@ function pveTypeText(text, delayMs, waitForCommands) {
             if (shift) send("keyup", "Shift", "ShiftLeft", false, 1);
             shift = false;
             state.blocking = false;
-            if (!(await waitForCommand(mode, cmdNo, total))) break;
+            if (!(await waitForCommand(mode, learned, cmdNo, total))) break;
           }
         }
         doneLines = i + 1;

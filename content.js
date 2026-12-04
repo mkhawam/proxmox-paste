@@ -41,6 +41,8 @@
           : res.error,
         true
       );
+    } else if (res.continued) {
+      toast("Skipped the wait — continuing with the next line.");
     } else if (res.smart) {
       toast("Typing line by line, waiting for each command to finish (Esc stops)…");
     } else if (res.mode === "xterm") {

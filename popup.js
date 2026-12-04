@@ -58,7 +58,9 @@ $("type").addEventListener("click", async () => {
   try {
     const res = await typeIntoActiveTab(textEl.value, parseInt(delayEl.value, 10) || 0);
     let msg =
-      res.mode === "xterm"
+      res.continued
+        ? "Skipped the wait — continuing with the next line."
+        : res.mode === "xterm"
         ? "Pasted into terminal."
         : res.smart
           ? "Typing line by line, waiting for each command (Esc in the console stops)…"

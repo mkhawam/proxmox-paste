@@ -77,6 +77,27 @@ globalThis.__pveLib =
       return n;
     }
 
+    /**
+     * True if the screen changed by more than a blinking cursor: the changed tiles don't
+     * fit in a 3x3-tile box (a cursor can straddle up to 2x2 tiles depending on position).
+     */
+    function significantChange(a, b, width) {
+      if (!a || !b || a.length !== b.length) return true;
+      const tw = Math.ceil(width / TILE);
+      let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
+      for (let i = 0; i < a.length; i++) {
+        if (a[i] === b[i]) continue;
+        const x = i % tw;
+        const y = (i - x) / tw;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+        if (x1 - x0 >= 3 || y1 - y0 >= 3) return true;
+      }
+      return false;
+    }
+
     /** Most common colour in a sparse sample: the console background. */
     function backgroundColor(img) {
       const d = img.data;
@@ -110,7 +131,8 @@ globalThis.__pveLib =
         while (y >= 0 && !rowHasInk(y)) y--;
         if (y < 0) return null;
         y1 = y0 = y; // y0 = topmost row with ink in this band
-        for (let yy = y1 - 1; yy >= 0 && y1 - yy < 48 && y0 - yy <= 3; yy--) {
+        // Allow at most 1 blank pixel row inside a text line so adjacent lines don't merge.
+        for (let yy = y1 - 1; yy >= 0 && y1 - yy < 48 && y0 - yy <= 2; yy--) {
           if (rowHasInk(yy)) y0 = yy;
         }
         if (y1 - y0 + 1 >= 6) break;
@@ -209,19 +231,32 @@ globalThis.__pveLib =
     async function readLastLine(canvas, img = grab(canvas)) {
       const r = lastTextLine(img);
       if (!r) return { text: "", key: 0 };
-      const text = (await ocrText(prepareForOcr(img, r)))
-        .trimEnd()
-        .split("\n")
-        .pop()
-        .replace(/[\s_|█▌▍▎▏]+$/u, "");
-      return { text, key: regionKey(img, r) };
+      const text = (await ocrText(prepareForOcr(img, r))).trimEnd().split("\n").pop();
+      return { text: cleanLine(text), key: regionKey(img, r) };
+    }
+
+    /** Strips a trailing cursor that OCR may read as _ | - — . ' etc. */
+    function cleanLine(text) {
+      return text.replace(/[\s_|█▌▍▎▏\-—–.,'`"]+$/u, "");
     }
 
     const PROMPT_END = /[$#>%]$/;
+    const norm = (s) => s.replace(/\s+/g, "");
+
+    /**
+     * Does this last line look like a shell prompt? Either it ends in a prompt character,
+     * or it is exactly the prompt we read before typing (covers consistent OCR misreads,
+     * e.g. "$" read as "S"). Exact match only: the command line itself starts with the
+     * prompt too, and must not count.
+     */
+    function isPrompt(line, learned) {
+      if (PROMPT_END.test(line)) return true;
+      return !!learned && norm(line) === norm(learned);
+    }
 
     return {
-      sleep, findCanvas, toast, hideToast, grab, tileHashes, changedTiles,
-      lastTextLine, regionKey, prepareForOcr, ocrText, readLastLine, PROMPT_END,
+      sleep, findCanvas, toast, hideToast, grab, tileHashes, changedTiles, significantChange,
+      lastTextLine, regionKey, prepareForOcr, ocrText, readLastLine, isPrompt, PROMPT_END,
     };
   })();
 
