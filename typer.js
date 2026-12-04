@@ -1,19 +1,22 @@
 "use strict";
 
 /**
- * Runs inside the page (MAIN world) in every frame of the tab.
- * Must be fully self-contained: it is serialized and injected.
+ * Runs in the console frame's content-script world (console-lib.js is injected first).
+ * Must be self-contained apart from globalThis.__pveLib: it is serialized and injected.
  *
- * noVNC (KVM consoles): dispatches synthetic keydown/keyup events on the
- * noVNC canvas. Proxmox uses QEMU extended key events, so the physical
- * `code` (scancode) is what the VM receives -> assumes a US layout in the guest.
+ * noVNC (KVM consoles): dispatches synthetic keydown/keyup events on the noVNC canvas.
+ * Proxmox uses QEMU extended key events, so the physical `code` (scancode) is what the
+ * VM receives -> assumes a US layout in the guest.
+ *
+ * With waitForCommands, multi-line text is typed one line at a time: after each Enter it
+ * waits until the screen settles and the last line on screen is a shell prompt again
+ * (read via OCR), so commands that read stdin don't swallow the following lines.
  *
  * xterm.js (node shell / LXC consoles): dispatches a synthetic paste event.
  */
-function pveTypeText(text, delayMs) {
-  const canvas =
-    document.querySelector("#noVNC_container canvas") ||
-    (/[?&]novnc=1/.test(location.search) ? document.querySelector("canvas") : null);
+function pveTypeText(text, delayMs, waitForCommands) {
+  const L = globalThis.__pveLib;
+  const canvas = L.findCanvas();
   const xterm = document.querySelector(".xterm-helper-textarea");
 
   if (!canvas && !xterm) return { ok: false };
@@ -28,11 +31,11 @@ function pveTypeText(text, delayMs) {
     return { ok: true, mode: "xterm", typed: text.length, skipped: 0 };
   }
 
-  if (window.__pvePaste && window.__pvePaste.busy) return { ok: false, busy: true };
+  if (globalThis.__pvePaste && globalThis.__pvePaste.busy) return { ok: false, busy: true };
 
   // US keyboard layout: char -> [code, shift]
   const table = {
-    " ": ["Space", false], "\n": ["Enter", false], "\t": ["Tab", false],
+    " ": ["Space", false], "\t": ["Tab", false],
     "-": ["Minus", false], "_": ["Minus", true],
     "=": ["Equal", false], "+": ["Equal", true],
     "[": ["BracketLeft", false], "{": ["BracketLeft", true],
@@ -48,41 +51,56 @@ function pveTypeText(text, delayMs) {
   "!@#$%^&*()".split("").forEach((c, i) => {
     table[c] = ["Digit" + ((i + 1) % 10), true];
   });
-  const specialKey = { "\n": "Enter", "\t": "Tab" };
 
   const lookup = (ch) => {
     if (ch >= "a" && ch <= "z") return { key: ch, code: "Key" + ch.toUpperCase(), shift: false };
     if (ch >= "A" && ch <= "Z") return { key: ch, code: "Key" + ch, shift: true };
     if (ch >= "0" && ch <= "9") return { key: ch, code: "Digit" + ch, shift: false };
     const t = table[ch];
-    return t ? { key: specialKey[ch] || ch, code: t[0], shift: t[1] } : null;
+    return t ? { key: ch === "\t" ? "Tab" : ch, code: t[0], shift: t[1] } : null;
   };
 
-  const keys = [];
   let skipped = 0;
-  for (const ch of text.replace(/\r\n?/g, "\n")) {
-    const k = lookup(ch);
-    if (k) keys.push(k);
-    else skipped++;
-  }
+  let typed = 0;
+  const lines = text
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => {
+      const keys = [];
+      for (const ch of line) {
+        const k = lookup(ch);
+        if (k) keys.push(k);
+        else skipped++;
+      }
+      typed += keys.length;
+      return keys;
+    });
+  const enters = lines.length - 1;
+  typed += enters;
 
-  const state = (window.__pvePaste = { busy: true, abort: false });
+  // Only wait between lines when there are at least two commands with content.
+  const smart = !!waitForCommands && lines.filter((l) => l.length).length > 1;
+
+  const state = (globalThis.__pvePaste = { busy: true, abort: false, blocking: true });
   const send = (type, key, code, shiftKey, location = 0) =>
     canvas.dispatchEvent(
       new KeyboardEvent(type, { key, code, shiftKey, location, bubbles: true, cancelable: true })
     );
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const sleep = L.sleep;
 
-  // While typing, swallow the user's real key events so they can't reach the VM
-  // (e.g. Alt/Shift still held from the shortcut, or an Enter pressed too early).
-  // Esc aborts the paste.
-  const blockRealKeys = (e) => {
+  // While typing, swallow the user's real key events so they can't reach the VM (e.g.
+  // Alt/Shift still held from the shortcut). While waiting for a command, keys pass
+  // through so the user can answer prompts. Esc always stops the paste.
+  const onRealKey = (e) => {
     if (!e.isTrusted) return;
-    e.stopImmediatePropagation();
-    e.preventDefault();
     if (e.type === "keydown" && e.key === "Escape") state.abort = true;
+    if (state.blocking) {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+    }
   };
-  for (const t of ["keydown", "keyup", "keypress"]) window.addEventListener(t, blockRealKeys, true);
+  const keyEvents = ["keydown", "keyup", "keypress"];
+  for (const t of keyEvents) window.addEventListener(t, onRealKey, true);
 
   // Release any modifiers noVNC thinks are held (e.g. Alt+Shift from Alt+Shift+V).
   // noVNC ignores keyups for keys it doesn't consider pressed.
@@ -92,9 +110,11 @@ function pveTypeText(text, delayMs) {
     ["Control", "ControlLeft", 1], ["Control", "ControlRight", 2],
     ["Meta", "MetaLeft", 1], ["Meta", "MetaRight", 2],
   ];
-  for (const [key, code, loc] of modifiers) send("keyup", key, code, false, loc);
+  const releaseModifiers = () => {
+    for (const [key, code, loc] of modifiers) send("keyup", key, code, false, loc);
+  };
+  releaseModifiers();
 
-  // Put keyboard focus back on the console (e.g. away from a toolbar button).
   try {
     window.focus();
     canvas.focus();
@@ -102,36 +122,119 @@ function pveTypeText(text, delayMs) {
     /* ignore */
   }
 
+  let shift = false;
+  const press = async (k) => {
+    if (k.shift !== shift) {
+      shift = k.shift;
+      send(shift ? "keydown" : "keyup", "Shift", "ShiftLeft", shift, 1);
+    }
+    send("keydown", k.key, k.code, shift);
+    send("keyup", k.key, k.code, shift);
+    if (delayMs > 0) await sleep(delayMs);
+  };
+  const ENTER = { key: "Enter", code: "Enter", shift: false };
+
+  /**
+   * Resolves true once the command looks finished, false if aborted.
+   * "prompt" mode: screen idle and the last text line ends like a shell prompt.
+   * "idle" mode (no prompt recognised): screen idle for 1.5 s.
+   */
+  async function waitForCommand(mode, lineNo, total) {
+    const t0 = Date.now();
+    let prev = null;
+    let lastChange = Date.now();
+    let lastKey = null;
+    await sleep(300);
+    for (;;) {
+      if (state.abort) return false;
+      const img = L.grab(canvas);
+      const hashes = L.tileHashes(img);
+      // A blinking cursor touches at most a couple of tiles; ignore that.
+      if (L.changedTiles(hashes, prev) > 2) lastChange = Date.now();
+      prev = hashes;
+      const idle = Date.now() - lastChange;
+      const secs = Math.round((Date.now() - t0) / 1000);
+      L.toast(`Waiting for line ${lineNo}/${total} to finish… ${secs}s\nEsc to stop`, "info");
+
+      if (mode === "idle") {
+        if (idle >= 1500) return true;
+      } else if (idle >= 400) {
+        const r = L.lastTextLine(img);
+        const key = r ? L.regionKey(img, r) : 0;
+        if (key !== lastKey) {
+          lastKey = key;
+          try {
+            const { text: lastLine } = await L.readLastLine(canvas, img);
+            if (L.PROMPT_END.test(lastLine)) return true;
+          } catch (e) {
+            console.warn("Proxmox Paste: OCR failed, falling back to idle detection", e);
+            mode = "idle";
+          }
+        }
+      }
+      await sleep(250);
+    }
+  }
+
   (async () => {
-    let shift = false;
+    let doneLines = 0;
     try {
       await sleep(150);
-      for (const k of keys) {
-        if (state.abort) break;
-        if (k.shift !== shift) {
-          shift = k.shift;
-          send(shift ? "keydown" : "keyup", "Shift", "ShiftLeft", shift, 1);
+
+      let mode = null;
+      if (smart) {
+        L.toast("Reading the console prompt…", "info");
+        try {
+          const { text: prompt } = await L.readLastLine(canvas);
+          mode = L.PROMPT_END.test(prompt) ? "prompt" : "idle";
+        } catch (e) {
+          console.warn("Proxmox Paste: OCR failed, falling back to idle detection", e);
+          mode = "idle";
         }
-        send("keydown", k.key, k.code, shift);
-        send("keyup", k.key, k.code, shift);
-        // Give the guest a little extra time after newlines (shell prompts etc.)
-        const wait = k.code === "Enter" ? Math.max(delayMs, 50) : delayMs;
-        if (wait > 0) await sleep(wait);
+      }
+
+      const total = lines.filter((l) => l.length).length;
+      let cmdNo = 0;
+      for (let i = 0; i < lines.length; i++) {
+        if (state.abort) break;
+        state.blocking = true;
+        releaseModifiers(); // user may have pressed keys while we were waiting
+        shift = false;
+        if (lines[i].length) cmdNo++;
+        for (const k of lines[i]) {
+          if (state.abort) break;
+          await press(k);
+        }
+        if (state.abort) break;
+        if (i < lines.length - 1) {
+          await press(ENTER);
+          await sleep(Math.max(delayMs, 50));
+          const moreToType = lines.slice(i + 1).some((l) => l.length);
+          if (smart && moreToType && lines[i].length) {
+            if (shift) send("keyup", "Shift", "ShiftLeft", false, 1);
+            shift = false;
+            state.blocking = false;
+            if (!(await waitForCommand(mode, cmdNo, total))) break;
+          }
+        }
+        doneLines = i + 1;
       }
     } finally {
       if (shift) send("keyup", "Shift", "ShiftLeft", false, 1);
-      for (const t of ["keydown", "keyup", "keypress"]) window.removeEventListener(t, blockRealKeys, true);
+      for (const t of keyEvents) window.removeEventListener(t, onRealKey, true);
       state.busy = false;
+      if (state.abort) L.toast(`Paste stopped after ${doneLines} of ${lines.length} line(s).`, "error");
+      else if (smart) L.toast("Paste finished.", "ok");
     }
   })();
 
-  return { ok: true, mode: "vnc", typed: keys.length, skipped };
+  return { ok: true, mode: "vnc", typed, skipped, smart };
 }
 
-/** Runs in the page: aborts an in-progress typing run. */
+/** Runs in the console frame: aborts an in-progress typing run. */
 function pveStop() {
-  if (window.__pvePaste && window.__pvePaste.busy) {
-    window.__pvePaste.abort = true;
+  if (globalThis.__pvePaste && globalThis.__pvePaste.busy) {
+    globalThis.__pvePaste.abort = true;
     return true;
   }
   return false;
@@ -145,22 +248,23 @@ async function getActiveTabId() {
 
 async function runInAllFrames(func, args = [], tabId = null) {
   tabId = tabId ?? (await getActiveTabId());
+  await browser.scripting.executeScript({ target: { tabId, allFrames: true }, files: ["console-lib.js"] });
   const results = await browser.scripting.executeScript({
     target: { tabId, allFrames: true },
-    world: "MAIN",
     func,
     args,
   });
   return results.map((r) => r.result).filter(Boolean);
 }
 
-/** Returns { ok, mode, typed, skipped } or throws with a user-facing message. */
+/** Returns { ok, mode, typed, skipped, smart } or throws with a user-facing message. */
 async function typeIntoActiveTab(text, delayMs, tabId = null) {
   if (!text) throw new Error("Nothing to paste.");
-  const results = await runInAllFrames(pveTypeText, [text, delayMs], tabId);
+  const { waitForCommands } = await browser.storage.local.get({ waitForCommands: true });
+  const results = await runInAllFrames(pveTypeText, [text, delayMs, waitForCommands], tabId);
   const hit = results.find((r) => r.ok);
   if (hit) return hit;
-  if (results.some((r) => r.busy)) throw new Error("Already typing — press Stop first.");
+  if (results.some((r) => r.busy)) throw new Error("Already typing — press Stop (or Esc in the console) first.");
   throw new Error("No Proxmox noVNC or xterm.js console found on this tab.");
 }
 
@@ -174,7 +278,7 @@ async function startOcrSelect(tabId = null) {
   tabId = tabId ?? (await getActiveTabId());
   const results = await browser.scripting.executeScript({
     target: { tabId, allFrames: true },
-    files: ["ocr-select.js"],
+    files: ["console-lib.js", "ocr-select.js"],
   });
   if (!results.some((r) => r.result === true)) {
     throw new Error("No noVNC console found on this tab.");

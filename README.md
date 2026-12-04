@@ -3,6 +3,7 @@
 Copy and paste for Proxmox VM consoles.
 
 - **Paste into VM:** types your clipboard into the noVNC console as keystrokes. In xterm.js consoles, it pastes the text directly.
+  - **Waits for each command:** multi-line pastes are typed one line at a time. After each Enter, it waits until the shell prompt (`#`, `$`, `>`, `%`) is back on screen (read via OCR) before typing the next line, so commands that read input (e.g. `apt` asking `[Y/n]`) don't swallow the rest. While it waits, your keyboard goes to the VM, so you can answer prompts. Esc stops the paste. If no shell prompt is recognised, it waits for the screen to stay still for 1.5 s instead. You can turn this off in the popup.
 - **Copy from VM:**
   - **OCR:** drag a box over the console, and the text is read from the screen and copied. Works on any VM with no setup inside it.
   - **VNC clipboard:** if the VM has *Hardware → Display → Clipboard: VNC* set and `spice-vdagent` running, whatever the guest copies is copied to your clipboard automatically.

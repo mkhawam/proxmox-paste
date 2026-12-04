@@ -12,6 +12,9 @@
   <div class="row">
     <label>Delay per key <input id="delay" type="number" min="0" max="500" step="1"> ms</label>
   </div>
+  <label class="row" title="Types multi-line text one line at a time and waits for the shell prompt to come back before the next line.">
+    <input id="waitcmd" type="checkbox"> Wait for each command to finish
+  </label>
   <div class="row">
     <button id="type" class="primary">Type into console</button>
     <button id="stop">Stop</button>

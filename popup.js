@@ -38,6 +38,7 @@ async function renderHost() {
   renderHost();
 
   delayEl.value = await getDelay();
+  $("waitcmd").checked = (await browser.storage.local.get({ waitForCommands: true })).waitForCommands;
   try {
     textEl.value = await navigator.clipboard.readText();
   } catch (_) {
@@ -56,7 +57,12 @@ delayEl.addEventListener("change", () => {
 $("type").addEventListener("click", async () => {
   try {
     const res = await typeIntoActiveTab(textEl.value, parseInt(delayEl.value, 10) || 0);
-    let msg = res.mode === "xterm" ? "Pasted into terminal." : `Typing ${res.typed} keys…`;
+    let msg =
+      res.mode === "xterm"
+        ? "Pasted into terminal."
+        : res.smart
+          ? "Typing line by line, waiting for each command (Esc in the console stops)…"
+          : `Typing ${res.typed} keys…`;
     if (res.skipped) msg += ` Skipped ${res.skipped} unsupported character(s).`;
     setStatus(msg, "ok");
   } catch (e) {
@@ -107,6 +113,10 @@ $("disable").addEventListener("click", async () => {
   await browser.permissions.remove({ origins: [hostPattern(hostname)] });
   setStatus(`Disabled on ${hostname}. Reload the page to remove the buttons.`);
   renderHost();
+});
+
+$("waitcmd").addEventListener("change", (e) => {
+  browser.storage.local.set({ waitForCommands: e.target.checked });
 });
 
 $("autocopy").addEventListener("change", (e) => {

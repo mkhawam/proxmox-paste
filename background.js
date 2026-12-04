@@ -132,6 +132,8 @@ browser.runtime.onMessage.addListener((msg, sender) => {
           return { text };
         })
       );
+    case "ocr-text":
+      return wrap(ocr(msg.dataUrl).then((text) => ({ text })));
     case "copy":
       return wrap(writeClipboard(msg.text).then(() => ({})));
     case "toolbar-paste":

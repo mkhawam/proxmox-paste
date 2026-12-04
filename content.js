@@ -41,6 +41,8 @@
           : res.error,
         true
       );
+    } else if (res.smart) {
+      toast("Typing line by line, waiting for each command to finish (Esc stops)…");
     } else if (res.mode === "xterm") {
       toast("Pasted into terminal.");
     } else {
